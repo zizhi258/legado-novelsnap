@@ -25,6 +25,9 @@ data class NovelSnapTask(
     val template: String,
     val plan: String,
     val unetModel: String = "",
+    val width: Int = NovelSnapConfig.DEFAULT_WIDTH,
+    val height: Int = NovelSnapConfig.DEFAULT_HEIGHT,
+    val characterDesc: String = "",
     val matchedCharacter: String = "",
     val existingRecordId: String? = null,
 )
@@ -53,7 +56,8 @@ object NovelSnapManager {
 
     /**
      * Option B: Instant non-blocking enqueue.
-     * Automatically resolves per-book / global character-to-face-LoRA bindings when faceLoraOverride is null.
+     * Matches per-book & global character profiles by full name, aliases, and optional regex,
+     * applying fixed face LoRA + weight and forwarding character appearance descriptions to LLM.
      */
     fun enqueue(
         bookUrl: String,
@@ -65,6 +69,9 @@ object NovelSnapManager {
         templateOverride: String? = null,
         planOverride: String? = null,
         modelOverride: String? = null,
+        widthOverride: Int? = null,
+        heightOverride: Int? = null,
+        characterDescOverride: String? = null,
         existingRecordId: String? = null,
     ) {
         val excerpt = selectedExcerpt.trim()
@@ -73,21 +80,32 @@ object NovelSnapManager {
             return
         }
 
-        val matchedBinding = if (faceLoraOverride == null) {
-            NovelSnapConfig.matchCharacterBinding(bookUrl, excerpt)
-        } else {
-            null
-        }
+        val allMatches = NovelSnapConfig.matchAllCharacterBindings(bookUrl, excerpt)
+        val primaryFaceMatch = allMatches.firstOrNull { hit ->
+            val lora = hit.binding.faceLora.trim()
+            lora.isNotEmpty() && lora != NovelSnapConfig.FACE_RANDOM
+        } ?: allMatches.firstOrNull()
 
         val faceLora = faceLoraOverride
-            ?: matchedBinding?.faceLora
+            ?: primaryFaceMatch?.binding?.faceLora
             ?: NovelSnapConfig.defaultFaceLora
         val faceWeight = faceWeightOverride
-            ?: matchedBinding?.weight
+            ?: primaryFaceMatch?.binding?.weight
             ?: NovelSnapConfig.defaultFaceWeight
-        val template = templateOverride ?: NovelSnapConfig.defaultTemplate
+        val template = templateOverride ?: NovelSnapConfig.SINGLE_TEMPLATE_ID
         val plan = planOverride ?: NovelSnapConfig.defaultPlan
         val unetModel = modelOverride ?: NovelSnapConfig.defaultModel
+        val width = NovelSnapConfig.sanitizeDimension(
+            widthOverride ?: NovelSnapConfig.defaultWidth,
+            NovelSnapConfig.DEFAULT_WIDTH
+        )
+        val height = NovelSnapConfig.sanitizeDimension(
+            heightOverride ?: NovelSnapConfig.defaultHeight,
+            NovelSnapConfig.DEFAULT_HEIGHT
+        )
+        val autoDesc = NovelSnapConfig.buildCharacterDescriptionPayload(allMatches)
+        val characterDesc = characterDescOverride?.trim() ?: autoDesc
+        val matchedLabel = allMatches.joinToString("+") { it.binding.name }
 
         val task = NovelSnapTask(
             bookUrl = bookUrl,
@@ -99,7 +117,10 @@ object NovelSnapManager {
             template = template,
             plan = plan,
             unetModel = unetModel,
-            matchedCharacter = matchedBinding?.name.orEmpty(),
+            width = width,
+            height = height,
+            characterDesc = characterDesc,
+            matchedCharacter = matchedLabel,
             existingRecordId = existingRecordId,
         )
 
@@ -109,9 +130,10 @@ object NovelSnapManager {
         } else {
             NovelSnapConfig.formatFaceLabel(task.faceLora)
         }
+        val sizeTag = "${task.width}×${task.height}"
         val statusText = "后台绘制中($count)：$faceTag"
         _queueState.value = NovelSnapQueueState(count, statusText)
-        appCtx.toastOnUi("✦ 已加入后台配图（$faceTag），可继续阅读")
+        appCtx.toastOnUi("✦ 已加入后台配图（$faceTag · $sizeTag），可继续阅读")
         taskChannel.trySend(task)
     }
 
@@ -125,6 +147,9 @@ object NovelSnapManager {
                     faceLora = task.faceLora,
                     faceWeight = task.faceWeight,
                     unetModel = task.unetModel,
+                    width = task.width,
+                    height = task.height,
+                    characterDesc = task.characterDesc,
                     useLlm = NovelSnapConfig.useLlm,
                 )
             )
@@ -142,12 +167,14 @@ object NovelSnapManager {
                     seed = generated.seed,
                     elapsed = generated.elapsed,
                     matchedCharacter = task.matchedCharacter,
+                    width = generated.width,
+                    height = generated.height,
                     existingRecordId = task.existingRecordId,
                 )
                 withContext(Dispatchers.Main) {
                     ReadBook.refreshChapterForNovelSnap(task.bookUrl, task.chapterIndex)
                     val faceShort = NovelSnapConfig.formatFaceLabel(generated.faceLora)
-                    appCtx.toastOnUi("✦ 插图已嵌入正文（$faceShort · ${generated.elapsed}s）")
+                    appCtx.toastOnUi("✦ 插图已嵌入正文（$faceShort · ${generated.width}×${generated.height} · ${generated.elapsed}s）")
                 }
             }.onFailure { err ->
                 AppLog.put("NovelSnap 生成失败: ${err.localizedMessage}", err)

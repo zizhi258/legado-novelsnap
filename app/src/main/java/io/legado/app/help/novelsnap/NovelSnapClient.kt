@@ -60,6 +60,9 @@ data class GenerateRequest(
     val faceLora: String,
     val faceWeight: Float,
     val unetModel: String = "",
+    val width: Int = NovelSnapConfig.DEFAULT_WIDTH,
+    val height: Int = NovelSnapConfig.DEFAULT_HEIGHT,
+    val characterDesc: String = "",
     val useLlm: Boolean = true,
     val seed: Long? = null,
 )
@@ -70,6 +73,8 @@ data class GenerateResult(
     val seed: Long,
     val faceLora: String,
     val template: String,
+    val width: Int = NovelSnapConfig.DEFAULT_WIDTH,
+    val height: Int = NovelSnapConfig.DEFAULT_HEIGHT,
 )
 
 object NovelSnapClient {
@@ -217,9 +222,14 @@ object NovelSnapClient {
                 put("template", request.template)
                 put("face_lora", request.faceLora)
                 put("face_weight", request.faceWeight.toDouble())
+                put("width", NovelSnapConfig.sanitizeDimension(request.width, NovelSnapConfig.DEFAULT_WIDTH))
+                put("height", NovelSnapConfig.sanitizeDimension(request.height, NovelSnapConfig.DEFAULT_HEIGHT))
                 put("use_llm", request.useLlm)
                 if (request.unetModel.isNotBlank()) {
                     put("unet_model", request.unetModel)
+                }
+                if (request.characterDesc.isNotBlank()) {
+                    put("character_desc", request.characterDesc.trim())
                 }
                 if (request.seed != null) {
                     put("seed", request.seed)
@@ -242,12 +252,18 @@ object NovelSnapClient {
                     ?.takeIf { it.isNotBlank() } ?: request.faceLora
                 val actualTemplate = resp.header("X-NovelSnap-Template")
                     ?.takeIf { it.isNotBlank() } ?: request.template
+                val sizeHeader = resp.header("X-NovelSnap-Size").orEmpty()
+                val sizeParts = sizeHeader.lowercase().split("x")
+                val actualW = sizeParts.getOrNull(0)?.toIntOrNull() ?: request.width
+                val actualH = sizeParts.getOrNull(1)?.toIntOrNull() ?: request.height
                 GenerateResult(
                     jpegBytes = bytes,
                     elapsed = elapsed,
                     seed = seed,
                     faceLora = actualFace,
                     template = actualTemplate,
+                    width = actualW,
+                    height = actualH,
                 )
             }
         }

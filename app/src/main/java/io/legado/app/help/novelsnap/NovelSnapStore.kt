@@ -23,6 +23,8 @@ data class IllustrationVersion(
     val seed: Long,
     val elapsed: String,
     val matchedCharacter: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     val src: String get() = "${NovelSnapStore.SCHEME}$relativePath"
@@ -182,6 +184,8 @@ object NovelSnapStore {
         seed: Long,
         elapsed: String,
         matchedCharacter: String = "",
+        width: Int = 0,
+        height: Int = 0,
         existingRecordId: String? = null,
     ): IllustrationRecord {
         ensureLoaded()
@@ -221,6 +225,8 @@ object NovelSnapStore {
             seed = seed,
             elapsed = elapsed,
             matchedCharacter = matchedCharacter,
+            width = width,
+            height = height,
             createdAt = System.currentTimeMillis(),
         )
 

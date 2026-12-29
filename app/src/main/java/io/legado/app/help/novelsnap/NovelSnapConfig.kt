@@ -10,6 +10,34 @@ data class CharacterFaceBinding(
     val name: String,
     val faceLora: String,
     val weight: Float = 0.7f,
+    val aliases: String? = "",
+    val regexPattern: String? = "",
+    val description: String? = "",
+) {
+    fun safeAliases(): String = aliases.orEmpty().trim()
+    fun safeRegex(): String = regexPattern.orEmpty().trim()
+    fun safeDescription(): String = description.orEmpty().trim()
+
+    fun parsedAliases(): List<String> {
+        val raw = safeAliases()
+        if (raw.isEmpty()) return emptyList()
+        return raw.split(',', '，', '、', ';', '；', '|', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals(name.trim(), ignoreCase = true) }
+            .distinct()
+    }
+}
+
+data class CharacterMatchResult(
+    val binding: CharacterFaceBinding,
+    val matchedTerm: String,
+    val matchIndex: Int,
+)
+
+data class ResolutionPreset(
+    val label: String,
+    val width: Int,
+    val height: Int,
 )
 
 data class TemplateOption(
@@ -25,12 +53,24 @@ object NovelSnapConfig {
     const val FACE_NONE = "none"
     const val PLAN_FAST = "fast"
     const val PLAN_DETAIL = "detail"
+    const val SINGLE_TEMPLATE_ID = "standard"
+
+    const val MIN_DIMENSION = 448
+    const val MAX_DIMENSION = 2048
+    const val DEFAULT_WIDTH = 1024
+    const val DEFAULT_HEIGHT = 1024
+
+    val RESOLUTION_PRESETS = listOf(
+        ResolutionPreset("1024×1024 方图", 1024, 1024),
+        ResolutionPreset("768×1024 竖图", 768, 1024),
+        ResolutionPreset("832×1216 竖图", 832, 1216),
+        ResolutionPreset("896×1152 竖图", 896, 1152),
+        ResolutionPreset("1024×768 横图", 1024, 768),
+        ResolutionPreset("1216×832 横图", 1216, 832),
+    )
 
     val DEFAULT_TEMPLATES = listOf(
-        TemplateOption("standard", "标准精美", "18岁通透棚拍质感，清晰还原剧情穿搭与神态"),
-        TemplateOption("cinematic", "电影光影", "电影级构图与细腻景深，适合氛围大场景"),
-        TemplateOption("nsfw", "魅惑亲密", "保留情绪张力与精致质感，适合暧昧私密桥段"),
-        TemplateOption("pov_allure", "POV 暧昧", "第一人称近距离视角，眼神直视与心跳氛围"),
+        TemplateOption(SINGLE_TEMPLATE_ID, "网关默认", "按电脑端网关自定义提示词执行"),
     )
 
     private const val PREFS_NAME = "novelsnap_prefs"
@@ -40,6 +80,8 @@ object NovelSnapConfig {
     private const val KEY_DEFAULT_TEMPLATE = "default_template"
     private const val KEY_DEFAULT_FACE = "default_face_lora"
     private const val KEY_DEFAULT_WEIGHT = "default_face_weight"
+    private const val KEY_DEFAULT_WIDTH = "default_width"
+    private const val KEY_DEFAULT_HEIGHT = "default_height"
     private const val KEY_USE_LLM = "use_llm"
     private const val KEY_ENABLE_INLINE = "enable_inline_images"
     private const val KEY_BINDINGS_JSON = "character_bindings_json"
@@ -56,6 +98,18 @@ object NovelSnapConfig {
             .trim()
             .trimEnd('/')
         return cleaned.ifEmpty { "http://192.168.1.100:8765" }
+    }
+
+    fun sanitizeDimension(raw: Int, fallback: Int = DEFAULT_WIDTH): Int {
+        val value = if (raw <= 0) fallback else raw
+        val clamped = value.coerceIn(MIN_DIMENSION, MAX_DIMENSION)
+        return ((clamped + 8) / 16) * 16
+    }
+
+    fun formatResolution(width: Int, height: Int): String {
+        val w = sanitizeDimension(width, DEFAULT_WIDTH)
+        val h = sanitizeDimension(height, DEFAULT_HEIGHT)
+        return "${w}×${h}"
     }
 
     var serverUrl: String
@@ -77,9 +131,21 @@ object NovelSnapConfig {
         }
 
     var defaultTemplate: String
-        get() = prefs.getString(KEY_DEFAULT_TEMPLATE, "standard") ?: "standard"
+        get() = SINGLE_TEMPLATE_ID
+        set(_) {
+            prefs.edit().putString(KEY_DEFAULT_TEMPLATE, SINGLE_TEMPLATE_ID).apply()
+        }
+
+    var defaultWidth: Int
+        get() = sanitizeDimension(prefs.getInt(KEY_DEFAULT_WIDTH, DEFAULT_WIDTH), DEFAULT_WIDTH)
         set(value) {
-            prefs.edit().putString(KEY_DEFAULT_TEMPLATE, value).apply()
+            prefs.edit().putInt(KEY_DEFAULT_WIDTH, sanitizeDimension(value, DEFAULT_WIDTH)).apply()
+        }
+
+    var defaultHeight: Int
+        get() = sanitizeDimension(prefs.getInt(KEY_DEFAULT_HEIGHT, DEFAULT_HEIGHT), DEFAULT_HEIGHT)
+        set(value) {
+            prefs.edit().putInt(KEY_DEFAULT_HEIGHT, sanitizeDimension(value, DEFAULT_HEIGHT)).apply()
         }
 
     var defaultFaceLora: String
@@ -127,17 +193,40 @@ object NovelSnapConfig {
     }
 
     @Synchronized
-    fun upsertBinding(bookUrl: String, binding: CharacterFaceBinding) {
+    fun upsertBinding(bookUrl: String, binding: CharacterFaceBinding, replaceOldName: String? = null) {
         val cleanName = binding.name.trim()
         if (cleanName.isEmpty()) return
         val all = getAllBindings()
         val list = all.getOrPut(bookUrl) { mutableListOf() }
-        val normalized = binding.copy(name = cleanName, weight = binding.weight.coerceIn(0f, 1.5f))
-        val idx = list.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+        val normalized = CharacterFaceBinding(
+            name = cleanName,
+            faceLora = binding.faceLora.trim().ifEmpty { FACE_RANDOM },
+            weight = binding.weight.coerceIn(0f, 1.5f),
+            aliases = binding.safeAliases(),
+            regexPattern = binding.safeRegex(),
+            description = binding.safeDescription(),
+        )
+        val targetName = replaceOldName?.trim()?.takeIf { it.isNotEmpty() } ?: cleanName
+        val idx = list.indexOfFirst { it.name.equals(targetName, ignoreCase = true) }
         if (idx >= 0) {
             list[idx] = normalized
+            if (!targetName.equals(cleanName, ignoreCase = true)) {
+                // Remove any duplicate with the new name except at idx
+                var i = list.lastIndex
+                while (i >= 0) {
+                    if (i != idx && list[i].name.equals(cleanName, ignoreCase = true)) {
+                        list.removeAt(i)
+                    }
+                    i--
+                }
+            }
         } else {
-            list.add(normalized)
+            val sameIdx = list.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+            if (sameIdx >= 0) {
+                list[sameIdx] = normalized
+            } else {
+                list.add(normalized)
+            }
         }
         saveAllBindings(all)
     }
@@ -153,24 +242,95 @@ object NovelSnapConfig {
         saveAllBindings(all)
     }
 
+    private fun findBestMatchForBinding(binding: CharacterFaceBinding, excerpt: String): CharacterMatchResult? {
+        var bestTerm: String? = null
+        var bestPos = Int.MAX_VALUE
+
+        // 1. Optional custom regex match
+        val regexStr = binding.safeRegex()
+        if (regexStr.isNotEmpty()) {
+            runCatching {
+                val m = Regex(regexStr).find(excerpt)
+                if (m != null && m.value.isNotEmpty()) {
+                    bestTerm = m.value
+                    bestPos = m.range.first
+                }
+            }
+        }
+
+        // 2. Exact full name + aliases (longest term preferred on ties, earliest appearance favored)
+        val terms = buildList {
+            if (binding.name.isNotBlank()) add(binding.name.trim())
+            addAll(binding.parsedAliases())
+        }.distinct().sortedByDescending { it.length }
+
+        for (term in terms) {
+            val pos = excerpt.indexOf(term)
+            if (pos >= 0) {
+                val better = bestTerm == null ||
+                    pos < bestPos ||
+                    (pos == bestPos && term.length > bestTerm.length)
+                if (better) {
+                    bestTerm = term
+                    bestPos = pos
+                }
+            }
+        }
+
+        return bestTerm?.let { CharacterMatchResult(binding, it, bestPos) }
+    }
+
     /**
-     * Auto-match character face binding from selected excerpt.
-     * Prioritizes current book bindings (longest name first), then global bindings.
+     * Match all character profiles against the selected excerpt using:
+     * 1) full name, 2) aliases (e.g. 田静 -> 小静, 静静), 3) optional custom regex.
+     * Prioritizes current book profiles over global profiles, ordered by earliest & longest hit.
      */
-    fun matchCharacterBinding(bookUrl: String, excerpt: String): CharacterFaceBinding? {
-        if (excerpt.isBlank()) return null
-        val bookBindings = getBindingsForBook(bookUrl)
-            .sortedByDescending { it.name.length }
-        bookBindings.firstOrNull { it.name.isNotBlank() && excerpt.contains(it.name) }
-            ?.let { return it }
+    fun matchAllCharacterBindings(bookUrl: String, excerpt: String): List<CharacterMatchResult> {
+        if (excerpt.isBlank()) return emptyList()
+        val seenNames = HashSet<String>()
+        val bookHits = mutableListOf<CharacterMatchResult>()
+        val globalHits = mutableListOf<CharacterMatchResult>()
+
+        for (binding in getBindingsForBook(bookUrl)) {
+            val hit = findBestMatchForBinding(binding, excerpt)
+            if (hit != null && seenNames.add(binding.name.lowercase())) {
+                bookHits.add(hit)
+            }
+        }
 
         if (bookUrl != GLOBAL_BOOK_KEY) {
-            val globalBindings = getBindingsForBook(GLOBAL_BOOK_KEY)
-                .sortedByDescending { it.name.length }
-            globalBindings.firstOrNull { it.name.isNotBlank() && excerpt.contains(it.name) }
-                ?.let { return it }
+            for (binding in getBindingsForBook(GLOBAL_BOOK_KEY)) {
+                if (seenNames.contains(binding.name.lowercase())) continue
+                val hit = findBestMatchForBinding(binding, excerpt)
+                if (hit != null && seenNames.add(binding.name.lowercase())) {
+                    globalHits.add(hit)
+                }
+            }
         }
-        return null
+
+        val comparator = compareBy<CharacterMatchResult>({ it.matchIndex }, { -it.matchedTerm.length })
+        bookHits.sortWith(comparator)
+        globalHits.sortWith(comparator)
+        return bookHits + globalHits
+    }
+
+    fun matchCharacterBinding(bookUrl: String, excerpt: String): CharacterFaceBinding? {
+        return matchAllCharacterBindings(bookUrl, excerpt).firstOrNull()?.binding
+    }
+
+    fun buildCharacterDescriptionPayload(matches: List<CharacterMatchResult>): String {
+        val lines = matches.mapNotNull { hit ->
+            val b = hit.binding
+            val desc = b.safeDescription()
+            if (desc.isEmpty()) {
+                null
+            } else {
+                val aliases = b.parsedAliases()
+                val aliasSuffix = if (aliases.isNotEmpty()) "（别名：${aliases.joinToString("、")}）" else ""
+                "- ${b.name}$aliasSuffix：$desc"
+            }
+        }
+        return lines.joinToString("\n")
     }
 
     fun formatFaceLabel(faceLora: String): String {
@@ -182,7 +342,7 @@ object NovelSnapConfig {
     }
 
     fun formatTemplateLabel(templateId: String): String {
-        return DEFAULT_TEMPLATES.firstOrNull { it.id == templateId }?.label ?: templateId
+        return DEFAULT_TEMPLATES.firstOrNull { it.id == templateId }?.label ?: "网关默认"
     }
 
     fun formatPlanLabel(plan: String): String {

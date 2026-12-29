@@ -225,8 +225,9 @@ class NovelSnapLightboxDialog : DialogFragment() {
                 selectedExcerpt = rec.selectedExcerpt,
                 faceLoraOverride = active?.faceLora,
                 faceWeightOverride = active?.faceWeight,
-                templateOverride = active?.template,
                 planOverride = active?.plan,
+                widthOverride = active?.width?.takeIf { it > 0 },
+                heightOverride = active?.height?.takeIf { it > 0 },
                 existingRecordId = rec.id,
             )
             dismiss()
@@ -245,8 +246,9 @@ class NovelSnapLightboxDialog : DialogFragment() {
                 existingRecordId = rec.id,
                 initialFace = active?.faceLora,
                 initialWeight = active?.faceWeight,
-                initialTemplate = active?.template,
                 initialPlan = active?.plan,
+                initialWidth = active?.width?.takeIf { it > 0 },
+                initialHeight = active?.height?.takeIf { it > 0 },
             ).show(fm, "NovelSnapQuickSheet")
         })
 
@@ -307,7 +309,7 @@ class NovelSnapLightboxDialog : DialogFragment() {
             val parts = mutableListOf<String>()
             if (active.matchedCharacter.isNotBlank()) parts.add(active.matchedCharacter)
             parts.add("${NovelSnapConfig.formatFaceLabel(active.faceLora)} ×${String.format(Locale.US, "%.2f", active.faceWeight)}")
-            parts.add(NovelSnapConfig.formatTemplateLabel(active.template))
+            if (active.width > 0 && active.height > 0) parts.add("${active.width}×${active.height}")
             parts.add(NovelSnapConfig.formatPlanLabel(active.plan))
             if (active.elapsed.isNotBlank() && active.elapsed != "?") parts.add("${active.elapsed}s")
             metaView.text = parts.joinToString(" · ")

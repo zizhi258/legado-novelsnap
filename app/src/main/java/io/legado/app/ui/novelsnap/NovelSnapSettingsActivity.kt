@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -34,8 +35,9 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * Settings, Krea 2 base model selector, 27-face visual LoRA gallery,
- * and per-book / global character-to-face binding UI for「阅读 · 绘」.
+ * Settings, Krea 2 base model selector, resolution preset/custom WxH,
+ * visual face LoRA gallery, and rich per-book / global character profile bindings
+ * (full name + aliases + optional regex + LoRA + appearance description) for「阅读 · 绘」.
  */
 class NovelSnapSettingsActivity : AppCompatActivity() {
 
@@ -53,7 +55,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
     }
 
     private var currentBookUrl: String = NovelSnapConfig.GLOBAL_BOOK_KEY
-    private var currentBookName: String = "全局默认角色库"
+    private var currentBookName: String = "全局默认人设库"
     private var showingGlobalScope: Boolean = false
 
     private lateinit var urlInput: EditText
@@ -78,7 +80,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
             showingGlobalScope = false
         } else {
             currentBookUrl = NovelSnapConfig.GLOBAL_BOOK_KEY
-            currentBookName = "全局角色绑定"
+            currentBookName = "全局人设绑定"
             showingGlobalScope = true
         }
 
@@ -88,7 +90,6 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         window.navigationBarColor = NovelSnapTheme.BG_OBSIDIAN
         setContentView(buildContentView())
 
-        // Auto sync health + models + 27 faces on open
         syncGateway(silent = true)
     }
 
@@ -98,6 +99,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
 
     private fun buildContentView(): View {
         val ctx = this
+        val d6 = NovelSnapTheme.dp(ctx, 6)
         val d8 = NovelSnapTheme.dp(ctx, 8)
         val d12 = NovelSnapTheme.dp(ctx, 12)
         val d16 = NovelSnapTheme.dp(ctx, 16)
@@ -111,7 +113,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
             )
         }
 
-        // Top Bar (gets exact status-bar top inset padding below)
+        // Top Bar
         val topBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -144,7 +146,6 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         topBar.addView(titleCol)
         outer.addView(topBar)
 
-        // NestedScrollView ensures smooth scrolling all the way through the 27-face RecyclerView!
         val scroll = NestedScrollView(ctx).apply {
             isFillViewport = true
             isSmoothScrollingEnabled = true
@@ -161,7 +162,6 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         scroll.addView(content)
         outer.addView(scroll)
 
-        // Edge-to-edge safe insets (prevents status bar overlap on Android 15/16 & nav bar cut-off)
         ViewCompat.setOnApplyWindowInsetsListener(outer) { _, insets ->
             val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             topBar.setPadding(d12, sysBars.top + d12, d16, d12)
@@ -194,7 +194,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         gatewayCard.addView(urlInput)
 
         val testBtn = TextView(ctx).apply {
-            text = "✦ 保存地址并同步底模 / 27 人脸库"
+            text = "✦ 保存地址并同步底模 / 人脸库"
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(NovelSnapTheme.BG_OBSIDIAN)
@@ -222,7 +222,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         gatewayCard.addView(statusText)
         content.addView(gatewayCard)
 
-        // 2. Krea 2 Base Model Selector Card (NEW)
+        // 2. Krea 2 Base Model Selector Card
         val modelCard = makeCard("Krea 2 底模选择（同步自本机 ComfyUI）")
         val modelTopRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -263,8 +263,8 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         renderModelsList(NovelSnapClient.getCachedModels())
         content.addView(modelCard)
 
-        // 3. Default Generation Strategy Card
-        val strategyCard = makeCard("默认生图策略（短按「✦ 配图」立即生效）")
+        // 3. Default Generation Strategy & Resolution Card
+        val strategyCard = makeCard("默认生图策略与分辨率（短按「✦ 配图」直接生效）")
 
         strategyCard.addView(makeSwitchRow("正文内嵌显示 AI 插图", NovelSnapConfig.enableInlineImages) { checked ->
             NovelSnapConfig.enableInlineImages = checked
@@ -272,7 +272,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
                 ReadBook.refreshChapterForNovelSnap(b.bookUrl, ReadBook.durChapterIndex)
             }
         })
-        strategyCard.addView(makeSwitchRow("启用网关 LLM 画面扩写（推荐）", NovelSnapConfig.useLlm) { checked ->
+        strategyCard.addView(makeSwitchRow("启用网关 LLM 画面扩写（按网关预设）", NovelSnapConfig.useLlm) { checked ->
             NovelSnapConfig.useLlm = checked
         })
 
@@ -300,7 +300,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         }
         listOf(
             NovelSnapConfig.PLAN_DETAIL to "✦ 细节双采 (~14s)",
-            NovelSnapConfig.PLAN_FAST to "⚡ 极速 VSR (~7s)",
+            NovelSnapConfig.PLAN_FAST to "⚡ 极速版 (~7s)",
         ).forEachIndexed { idx, (id, label) ->
             val btn = TextView(ctx).apply {
                 text = label
@@ -322,47 +322,159 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         refreshPlan()
         strategyCard.addView(planRow)
 
-        // Templates
-        strategyCard.addView(makeSubLabel("Krea 2 提示词模板"))
-        val tplRow = LinearLayout(ctx).apply {
+        // Resolution presets + custom W x H
+        val resHeaderRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = d12 }
+            ).apply { bottomMargin = d6 }
         }
-        val tplBtns = mutableListOf<Pair<String, TextView>>()
-        fun refreshTpls() {
-            tplBtns.forEach { (id, tv) ->
-                val active = id == NovelSnapConfig.defaultTemplate
+        resHeaderRow.addView(TextView(ctx).apply {
+            text = "生图分辨率（可选预设或自定义）"
+            textSize = 12.5f
+            setTextColor(NovelSnapTheme.TEXT_SECONDARY)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val currentResLabel = TextView(ctx).apply {
+            text = NovelSnapConfig.formatResolution(NovelSnapConfig.defaultWidth, NovelSnapConfig.defaultHeight)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(NovelSnapTheme.ROSE_GOLD_BRIGHT)
+        }
+        resHeaderRow.addView(currentResLabel)
+        strategyCard.addView(resHeaderRow)
+
+        val customWidthInput = EditText(ctx).apply {
+            setText(NovelSnapConfig.defaultWidth.toString())
+            hint = "宽"
+            setHintTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_MUTED))
+            setTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_PRIMARY))
+            textSize = 13f
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            gravity = Gravity.CENTER
+            setPadding(d8, d8, d8, d8)
+            background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_OBSIDIAN, 8, NovelSnapTheme.BORDER_SUBTLE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val customHeightInput = EditText(ctx).apply {
+            setText(NovelSnapConfig.defaultHeight.toString())
+            hint = "高"
+            setHintTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_MUTED))
+            setTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_PRIMARY))
+            textSize = 13f
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            gravity = Gravity.CENTER
+            setPadding(d8, d8, d8, d8)
+            background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_OBSIDIAN, 8, NovelSnapTheme.BORDER_SUBTLE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val resPresetBtns = mutableListOf<Triple<Int, Int, TextView>>()
+        fun refreshResSelection() {
+            val curW = NovelSnapConfig.defaultWidth
+            val curH = NovelSnapConfig.defaultHeight
+            currentResLabel.text = "${curW}×${curH}"
+            if (customWidthInput.text.toString() != curW.toString()) {
+                customWidthInput.setText(curW.toString())
+            }
+            if (customHeightInput.text.toString() != curH.toString()) {
+                customHeightInput.setText(curH.toString())
+            }
+            resPresetBtns.forEach { (w, h, tv) ->
+                val active = w == curW && h == curH
                 tv.background = NovelSnapTheme.roundedBg(
                     ctx,
                     if (active) NovelSnapTheme.ROSE_GOLD_SOFT else NovelSnapTheme.BG_OBSIDIAN,
-                    10,
+                    9,
                     if (active) NovelSnapTheme.ROSE_GOLD else NovelSnapTheme.BORDER_SUBTLE,
                 )
                 tv.setTextColor(if (active) NovelSnapTheme.ROSE_GOLD_BRIGHT else NovelSnapTheme.TEXT_SECONDARY)
             }
         }
-        NovelSnapConfig.DEFAULT_TEMPLATES.forEachIndexed { idx, tpl ->
-            val btn = TextView(ctx).apply {
-                text = tpl.label
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setPadding(NovelSnapTheme.dp(ctx, 4), NovelSnapTheme.dp(ctx, 9), NovelSnapTheme.dp(ctx, 4), NovelSnapTheme.dp(ctx, 9))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx > 0) leftMargin = NovelSnapTheme.dp(ctx, 6)
-                }
-                setOnClickListener {
-                    NovelSnapConfig.defaultTemplate = tpl.id
-                    refreshTpls()
-                }
+
+        // 2 rows x 3 cols of resolution presets
+        NovelSnapConfig.RESOLUTION_PRESETS.chunked(3).forEach { chunk ->
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = d6 }
             }
-            tplBtns.add(tpl.id to btn)
-            tplRow.addView(btn)
+            chunk.forEachIndexed { idx, preset ->
+                val btn = TextView(ctx).apply {
+                    text = preset.label
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER
+                    setPadding(NovelSnapTheme.dp(ctx, 4), NovelSnapTheme.dp(ctx, 8), NovelSnapTheme.dp(ctx, 4), NovelSnapTheme.dp(ctx, 8))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx > 0) leftMargin = d6
+                    }
+                    setOnClickListener {
+                        NovelSnapConfig.defaultWidth = preset.width
+                        NovelSnapConfig.defaultHeight = preset.height
+                        refreshResSelection()
+                    }
+                }
+                resPresetBtns.add(Triple(preset.width, preset.height, btn))
+                row.addView(btn)
+            }
+            strategyCard.addView(row)
         }
-        refreshTpls()
-        strategyCard.addView(tplRow)
+
+        val customResRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = NovelSnapTheme.dp(ctx, 2)
+                bottomMargin = d12
+            }
+        }
+        val applyCustomResBtn = TextView(ctx).apply {
+            text = "应用自定义"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(NovelSnapTheme.ROSE_GOLD_BRIGHT)
+            gravity = Gravity.CENTER
+            setPadding(d12, d8, d12, d8)
+            background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_CARD_ELEVATED, 8, NovelSnapTheme.ROSE_GOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = d8 }
+            setOnClickListener {
+                val rawW = customWidthInput.text.toString().trim().toIntOrNull()
+                val rawH = customHeightInput.text.toString().trim().toIntOrNull()
+                if (rawW == null || rawH == null) {
+                    toastOnUi("请输入有效的宽、高像素值")
+                    return@setOnClickListener
+                }
+                val w = NovelSnapConfig.sanitizeDimension(rawW, NovelSnapConfig.defaultWidth)
+                val h = NovelSnapConfig.sanitizeDimension(rawH, NovelSnapConfig.defaultHeight)
+                NovelSnapConfig.defaultWidth = w
+                NovelSnapConfig.defaultHeight = h
+                refreshResSelection()
+                toastOnUi("默认分辨率已设为 ${w}×${h}（已按 16 倍数对齐）")
+            }
+        }
+        customResRow.addView(customWidthInput)
+        customResRow.addView(TextView(ctx).apply {
+            text = " × "
+            textSize = 14f
+            setTextColor(NovelSnapTheme.TEXT_SECONDARY)
+            setPadding(d6, 0, d6, 0)
+        })
+        customResRow.addView(customHeightInput)
+        customResRow.addView(applyCustomResBtn)
+        strategyCard.addView(customResRow)
+        refreshResSelection()
 
         // Default weight
         val weightRow = LinearLayout(ctx).apply {
@@ -392,7 +504,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
                 topMargin = NovelSnapTheme.dp(ctx, 4)
-                bottomMargin = NovelSnapTheme.dp(ctx, 6)
+                bottomMargin = d6
             }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -416,10 +528,10 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
                 textSize = 11.5f
                 gravity = Gravity.CENTER
                 setTextColor(NovelSnapTheme.TEXT_PRIMARY)
-                setPadding(d8, NovelSnapTheme.dp(ctx, 6), d8, NovelSnapTheme.dp(ctx, 6))
+                setPadding(d8, d6, d8, d6)
                 background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_CHIP, 8, NovelSnapTheme.BORDER_SUBTLE)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx > 0) leftMargin = NovelSnapTheme.dp(ctx, 6)
+                    if (idx > 0) leftMargin = d6
                 }
                 setOnClickListener {
                     NovelSnapConfig.defaultFaceWeight = w
@@ -431,10 +543,10 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         strategyCard.addView(quickChips)
         content.addView(strategyCard)
 
-        // 4. Per-Book / Global Character ↔ Face LoRA Binding Card
-        val bindCard = makeCard("角色 ↔ 人脸 LoRA 自动绑定")
+        // 4. Per-Book / Global Character Profile Card (LoRA + Aliases + Regex + Appearance Desc)
+        val bindCard = makeCard("小说人设库（LoRA + 别名/正则 + 外貌描述）")
         bindCard.addView(TextView(ctx).apply {
-            text = "划词短按「✦ 配图」时，若选中片段包含已绑定的角色名，将自动套用该角色专属人脸与权重。"
+            text = "划词配图时自动匹配主名、别名（如：田静 → 小静、静静）与可选正则，自动挂专属人脸 LoRA 并把发型/服装等外貌描述一起发给 LLM。"
             textSize = 11.5f
             setTextColor(NovelSnapTheme.TEXT_MUTED)
             layoutParams = LinearLayout.LayoutParams(
@@ -482,7 +594,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
                 }
             }
             globalTab.apply {
-                text = "全局通用角色"
+                text = "全局通用人设"
                 textSize = 12f
                 gravity = Gravity.CENTER
                 setPadding(d8, d8, d8, d8)
@@ -511,7 +623,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         renderBindingsList()
 
         val addBindBtn = TextView(ctx).apply {
-            text = "+ 绑定角色人脸 LoRA"
+            text = "+ 添加小说人设（固定 LoRA / 别名 / 外貌描述）"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setTextColor(NovelSnapTheme.ROSE_GOLD_BRIGHT)
@@ -523,13 +635,13 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
                 10,
                 NovelSnapTheme.ROSE_GOLD
             )
-            setOnClickListener { showAddBindingDialog() }
+            setOnClickListener { showEditBindingDialog(existing = null) }
         }
         bindCard.addView(addBindBtn)
         content.addView(bindCard)
 
-        // 5. 27-Face Visual Gallery Card (WRAP_CONTENT inside NestedScrollView = scrolls smoothly to the very bottom!)
-        val galleryCard = makeCard("27 人脸 LoRA 图库（点击设为默认人脸）")
+        // 5. Face Visual Gallery Card
+        val galleryCard = makeCard("人脸 LoRA 图库（点击设为默认人脸）")
         defaultFaceHeader = TextView(ctx).apply {
             text = "当前默认：${NovelSnapConfig.formatFaceLabel(NovelSnapConfig.defaultFaceLora)}"
             textSize = 12f
@@ -650,6 +762,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         if (!::bindingsContainer.isInitialized) return
         bindingsContainer.removeAllViews()
         val ctx = this
+        val d4 = NovelSnapTheme.dp(ctx, 4)
         val d8 = NovelSnapTheme.dp(ctx, 8)
         val d12 = NovelSnapTheme.dp(ctx, 12)
         val key = activeBindingKey()
@@ -657,7 +770,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
 
         if (list.isEmpty()) {
             bindingsContainer.addView(TextView(ctx).apply {
-                text = "暂无角色绑定，点击下方按钮添加（例如：田静 → face_17）"
+                text = "暂无人设，点击下方按钮添加（如：田静 / 别名：小静、静静 / 固定人脸 LoRA + 发型服装描述）"
                 textSize = 12f
                 setTextColor(NovelSnapTheme.TEXT_MUTED)
                 setPadding(d8, d8, d8, d8)
@@ -666,69 +779,160 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         }
 
         list.forEach { binding ->
-            val row = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val card = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
                 setPadding(d12, d8, d12, d8)
                 background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_OBSIDIAN, 10, NovelSnapTheme.BORDER_SUBTLE)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = NovelSnapTheme.dp(ctx, 6) }
+                ).apply { bottomMargin = NovelSnapTheme.dp(ctx, 8) }
+                setOnClickListener { showEditBindingDialog(existing = binding) }
             }
-            val info = TextView(ctx).apply {
-                text = "${binding.name}  →  ${NovelSnapConfig.formatFaceLabel(binding.faceLora)}  (×${String.format(Locale.US, "%.2f", binding.weight)})"
-                textSize = 13f
-                setTextColor(NovelSnapTheme.TEXT_PRIMARY)
+
+            // Header: Name + actions
+            val topRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val nameTv = TextView(ctx).apply {
+                text = binding.name
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(NovelSnapTheme.ROSE_GOLD_BRIGHT)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            val del = TextView(ctx).apply {
+            val editBtn = TextView(ctx).apply {
+                text = "编辑"
+                textSize = 12f
+                setTextColor(NovelSnapTheme.ROSE_GOLD)
+                setPadding(d8, d4, d8, d4)
+                setOnClickListener { showEditBindingDialog(existing = binding) }
+            }
+            val delBtn = TextView(ctx).apply {
                 text = "删除"
                 textSize = 12f
                 setTextColor(NovelSnapTheme.DANGER)
-                setPadding(d8, NovelSnapTheme.dp(ctx, 4), d8, NovelSnapTheme.dp(ctx, 4))
+                setPadding(d8, d4, d4, d4)
                 setOnClickListener {
                     NovelSnapConfig.removeBinding(key, binding.name)
                     renderBindingsList()
                 }
             }
-            row.addView(info)
-            row.addView(del)
-            bindingsContainer.addView(row)
+            topRow.addView(nameTv)
+            topRow.addView(editBtn)
+            topRow.addView(delBtn)
+            card.addView(topRow)
+
+            // LoRA + weight
+            card.addView(TextView(ctx).apply {
+                text = "LoRA：${NovelSnapConfig.formatFaceLabel(binding.faceLora)} (×${String.format(Locale.US, "%.2f", binding.weight)})"
+                textSize = 12f
+                setTextColor(NovelSnapTheme.TEXT_PRIMARY)
+                setPadding(0, NovelSnapTheme.dp(ctx, 2), 0, 0)
+            })
+
+            // Aliases & regex
+            val aliases = binding.parsedAliases()
+            val regex = binding.safeRegex()
+            if (aliases.isNotEmpty() || regex.isNotEmpty()) {
+                val matchParts = mutableListOf<String>()
+                if (aliases.isNotEmpty()) matchParts.add("别名：${aliases.joinToString(" / ")}")
+                if (regex.isNotEmpty()) matchParts.add("正则：$regex")
+                card.addView(TextView(ctx).apply {
+                    text = matchParts.joinToString("  ·  ")
+                    textSize = 11.5f
+                    setTextColor(NovelSnapTheme.TEXT_SECONDARY)
+                    setPadding(0, NovelSnapTheme.dp(ctx, 2), 0, 0)
+                })
+            }
+
+            // Description preview
+            val desc = binding.safeDescription()
+            if (desc.isNotEmpty()) {
+                card.addView(TextView(ctx).apply {
+                    text = "外貌：$desc"
+                    textSize = 11.5f
+                    setTextColor(NovelSnapTheme.TEXT_MUTED)
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, NovelSnapTheme.dp(ctx, 3), 0, 0)
+                })
+            }
+
+            bindingsContainer.addView(card)
         }
     }
 
-    private fun showAddBindingDialog() {
+    private fun showEditBindingDialog(existing: CharacterFaceBinding?) {
         val ctx = this
+        val d6 = NovelSnapTheme.dp(ctx, 6)
         val d8 = NovelSnapTheme.dp(ctx, 8)
         val d12 = NovelSnapTheme.dp(ctx, 12)
         val d16 = NovelSnapTheme.dp(ctx, 16)
 
-        var chosenFace = NovelSnapClient.getCachedFaces().firstOrNull()?.file ?: "face_01.safetensors"
-        var chosenWeight = 0.7f
+        var chosenFace = existing?.faceLora
+            ?: NovelSnapClient.getCachedFaces().firstOrNull()?.file
+            ?: NovelSnapConfig.FACE_RANDOM
+        var chosenWeight = existing?.weight ?: 0.7f
 
+        val dialogScroll = ScrollView(ctx).apply {
+            setBackgroundColor(NovelSnapTheme.BG_OBSIDIAN)
+        }
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(NovelSnapTheme.BG_OBSIDIAN)
-            setPadding(d16, d16, d16, d16)
+            setPadding(d16, d12, d16, d12)
         }
+        dialogScroll.addView(box)
 
-        val nameInput = EditText(ctx).apply {
-            hint = "角色姓名（如：田静）"
-            setHintTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_MUTED))
-            setTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_PRIMARY))
-            setSingleLine(true)
-            setPadding(d12, d12, d12, d12)
-            background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_CARD, 10, NovelSnapTheme.BORDER_SUBTLE)
-            layoutParams = LinearLayout.LayoutParams(
+        fun styleEditText(et: EditText) {
+            et.setHintTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_MUTED))
+            et.setTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_PRIMARY))
+            et.textSize = 13.5f
+            et.setPadding(d12, NovelSnapTheme.dp(ctx, 10), d12, NovelSnapTheme.dp(ctx, 10))
+            et.background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_CARD, 10, NovelSnapTheme.BORDER_SUBTLE)
+            et.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = d12 }
+            ).apply { bottomMargin = d10(ctx) }
         }
+
+        box.addView(makeSubLabel("角色主名 *"))
+        val nameInput = EditText(ctx).apply {
+            setText(existing?.name.orEmpty())
+            hint = "如：田静"
+            setSingleLine(true)
+        }.also { styleEditText(it) }
         box.addView(nameInput)
 
+        box.addView(makeSubLabel("别名匹配（逗号 / 顿号分隔）"))
+        val aliasesInput = EditText(ctx).apply {
+            setText(existing?.safeAliases().orEmpty())
+            hint = "如：小静, 静静, 静姐"
+            setSingleLine(true)
+        }.also { styleEditText(it) }
+        box.addView(aliasesInput)
+
+        box.addView(makeSubLabel("自定义正则（选填，留空自动按主名+别名匹配）"))
+        val regexInput = EditText(ctx).apply {
+            setText(existing?.safeRegex().orEmpty())
+            hint = "如：(?:田)?小?静|静静"
+            setSingleLine(true)
+        }.also { styleEditText(it) }
+        box.addView(regexInput)
+
+        box.addView(makeSubLabel("人物外貌描述（发型、服装、身材、配饰等，将随正文发给 LLM）"))
+        val descInput = EditText(ctx).apply {
+            setText(existing?.safeDescription().orEmpty())
+            hint = "如：黑长直空气刘海，戴细框金丝眼镜，常穿浅米色针织衫与黑色百褶短裙，身材娇小纤细"
+            minLines = 3
+            maxLines = 5
+            gravity = Gravity.TOP or Gravity.START
+        }.also { styleEditText(it) }
+        box.addView(descInput)
+
         val weightText = TextView(ctx).apply {
-            text = "专属权重：0.70 · 已选：${NovelSnapConfig.formatFaceLabel(chosenFace)}"
+            text = "专属 LoRA 权重：${String.format(Locale.US, "%.2f", chosenWeight)} · 已选：${NovelSnapConfig.formatFaceLabel(chosenFace)}"
             textSize = 12.5f
             setTextColor(NovelSnapTheme.ROSE_GOLD_BRIGHT)
             layoutParams = LinearLayout.LayoutParams(
@@ -740,7 +944,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
 
         val sb = SeekBar(ctx).apply {
             max = 150
-            progress = 70
+            progress = (chosenWeight * 100).toInt().coerceIn(0, 150)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -748,7 +952,7 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     chosenWeight = (progress / 100f).coerceIn(0f, 1.5f)
-                    weightText.text = "专属权重：${String.format(Locale.US, "%.2f", chosenWeight)} · 已选：${NovelSnapConfig.formatFaceLabel(chosenFace)}"
+                    weightText.text = "专属 LoRA 权重：${String.format(Locale.US, "%.2f", chosenWeight)} · 已选：${NovelSnapConfig.formatFaceLabel(chosenFace)}"
                 }
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -760,19 +964,20 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         val pickAdapter = NovelSnapFaceGridAdapter(
             scope = lifecycleScope,
             initialSelected = chosenFace,
-            includeSpecialOptions = false,
+            includeSpecialOptions = true,
         ) { picked ->
             chosenFace = picked.file
-            weightText.text = "专属权重：${String.format(Locale.US, "%.2f", chosenWeight)} · 已选：${picked.label.ifBlank { NovelSnapConfig.formatFaceLabel(chosenFace) }}"
+            weightText.text = "专属 LoRA 权重：${String.format(Locale.US, "%.2f", chosenWeight)} · 已选：${picked.label.ifBlank { NovelSnapConfig.formatFaceLabel(chosenFace) }}"
         }
 
         val rv = RecyclerView(ctx).apply {
             layoutManager = GridLayoutManager(ctx, 3)
             adapter = pickAdapter
+            isNestedScrollingEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                NovelSnapTheme.dp(ctx, 300)
-            )
+                NovelSnapTheme.dp(ctx, 260)
+            ).apply { topMargin = d6 }
         }
         box.addView(rv)
 
@@ -781,24 +986,39 @@ class NovelSnapSettingsActivity : AppCompatActivity() {
         }
 
         AlertDialog.Builder(ctx)
-            .setTitle("绑定角色人脸 LoRA")
-            .setView(box)
-            .setPositiveButton("保存绑定") { _, _ ->
+            .setTitle(if (existing == null) "添加小说人设" else "编辑人设：${existing.name}")
+            .setView(dialogScroll)
+            .setPositiveButton("保存人设") { _, _ ->
                 val name = nameInput.text.toString().trim()
                 if (name.isEmpty()) {
-                    toastOnUi("请输入角色姓名")
+                    toastOnUi("请输入角色主名")
                     return@setPositiveButton
                 }
+                val regexVal = regexInput.text.toString().trim()
+                if (regexVal.isNotEmpty() && runCatching { Regex(regexVal) }.isFailure) {
+                    toastOnUi("自定义正则语法有误，已忽略正则仅保存主名与别名")
+                }
+                val safeRegex = if (regexVal.isNotEmpty() && runCatching { Regex(regexVal) }.isSuccess) regexVal else ""
                 NovelSnapConfig.upsertBinding(
-                    activeBindingKey(),
-                    CharacterFaceBinding(name = name, faceLora = chosenFace, weight = chosenWeight)
+                    bookUrl = activeBindingKey(),
+                    binding = CharacterFaceBinding(
+                        name = name,
+                        faceLora = chosenFace,
+                        weight = chosenWeight,
+                        aliases = aliasesInput.text.toString().trim(),
+                        regexPattern = safeRegex,
+                        description = descInput.text.toString().trim(),
+                    ),
+                    replaceOldName = existing?.name,
                 )
                 renderBindingsList()
-                toastOnUi("已绑定：$name → ${NovelSnapConfig.formatFaceLabel(chosenFace)}")
+                toastOnUi("已保存人设：$name")
             }
             .setNegativeButton("取消", null)
             .show()
     }
+
+    private fun d10(ctx: Context): Int = NovelSnapTheme.dp(ctx, 10)
 
     private fun syncModels(showToast: Boolean) {
         lifecycleScope.launch {

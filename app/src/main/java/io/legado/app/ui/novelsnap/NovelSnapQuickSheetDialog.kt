@@ -2,19 +2,23 @@ package io.legado.app.ui.novelsnap
 
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -22,12 +26,15 @@ import androidx.recyclerview.widget.RecyclerView
 import io.legado.app.help.novelsnap.NovelSnapClient
 import io.legado.app.help.novelsnap.NovelSnapConfig
 import io.legado.app.help.novelsnap.NovelSnapManager
+import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
  * Compact dark-rose-gold quick-config bottom sheet opened on long-press of「✦ 配图」
  * or from the inline lightbox「换脸重绘」button.
+ * Supports base model selection, resolution preset/custom WxH, matched character descriptions,
+ * face LoRA selection, and weight slider.
  */
 class NovelSnapQuickSheetDialog : DialogFragment() {
 
@@ -39,8 +46,9 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
         private const val ARG_EXISTING_RECORD_ID = "existing_record_id"
         private const val ARG_INIT_FACE = "init_face"
         private const val ARG_INIT_WEIGHT = "init_weight"
-        private const val ARG_INIT_TEMPLATE = "init_template"
         private const val ARG_INIT_PLAN = "init_plan"
+        private const val ARG_INIT_WIDTH = "init_width"
+        private const val ARG_INIT_HEIGHT = "init_height"
 
         fun newInstance(
             bookUrl: String,
@@ -52,6 +60,8 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             initialWeight: Float? = null,
             initialTemplate: String? = null,
             initialPlan: String? = null,
+            initialWidth: Int? = null,
+            initialHeight: Int? = null,
         ): NovelSnapQuickSheetDialog {
             return NovelSnapQuickSheetDialog().apply {
                 arguments = Bundle().apply {
@@ -62,8 +72,9 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
                     if (!existingRecordId.isNullOrBlank()) putString(ARG_EXISTING_RECORD_ID, existingRecordId)
                     if (!initialFace.isNullOrBlank()) putString(ARG_INIT_FACE, initialFace)
                     if (initialWeight != null) putFloat(ARG_INIT_WEIGHT, initialWeight)
-                    if (!initialTemplate.isNullOrBlank()) putString(ARG_INIT_TEMPLATE, initialTemplate)
                     if (!initialPlan.isNullOrBlank()) putString(ARG_INIT_PLAN, initialPlan)
+                    if (initialWidth != null && initialWidth > 0) putInt(ARG_INIT_WIDTH, initialWidth)
+                    if (initialHeight != null && initialHeight > 0) putInt(ARG_INIT_HEIGHT, initialHeight)
                 }
             }
         }
@@ -71,9 +82,10 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
 
     private var selectedFace: String = NovelSnapConfig.defaultFaceLora
     private var selectedWeight: Float = NovelSnapConfig.defaultFaceWeight
-    private var selectedTemplate: String = NovelSnapConfig.defaultTemplate
     private var selectedPlan: String = NovelSnapConfig.defaultPlan
     private var selectedModel: String = NovelSnapConfig.defaultModel
+    private var selectedWidth: Int = NovelSnapConfig.defaultWidth
+    private var selectedHeight: Int = NovelSnapConfig.defaultHeight
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         return Dialog(requireContext()).apply {
@@ -90,7 +102,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             val dm = resources.displayMetrics
             setLayout(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                (dm.heightPixels * 0.80f).toInt().coerceAtLeast(NovelSnapTheme.dp(requireContext(), 420))
+                (dm.heightPixels * 0.85f).toInt().coerceAtLeast(NovelSnapTheme.dp(requireContext(), 440))
             )
         }
     }
@@ -108,19 +120,33 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
         val excerpt = args.getString(ARG_EXCERPT).orEmpty()
         val existingRecordId = args.getString(ARG_EXISTING_RECORD_ID)
 
-        val matchedBinding = NovelSnapConfig.matchCharacterBinding(bookUrl, excerpt)
+        val allMatches = NovelSnapConfig.matchAllCharacterBindings(bookUrl, excerpt)
+        val primaryFaceMatch = allMatches.firstOrNull { hit ->
+            val lora = hit.binding.faceLora.trim()
+            lora.isNotEmpty() && lora != NovelSnapConfig.FACE_RANDOM
+        } ?: allMatches.firstOrNull()
+
         selectedFace = args.getString(ARG_INIT_FACE)
-            ?: matchedBinding?.faceLora
+            ?: primaryFaceMatch?.binding?.faceLora
             ?: NovelSnapConfig.defaultFaceLora
         selectedWeight = if (args.containsKey(ARG_INIT_WEIGHT)) {
             args.getFloat(ARG_INIT_WEIGHT)
         } else {
-            matchedBinding?.weight ?: NovelSnapConfig.defaultFaceWeight
+            primaryFaceMatch?.binding?.weight ?: NovelSnapConfig.defaultFaceWeight
         }.coerceIn(0f, 1.5f)
-        selectedTemplate = args.getString(ARG_INIT_TEMPLATE) ?: NovelSnapConfig.defaultTemplate
         selectedPlan = args.getString(ARG_INIT_PLAN) ?: NovelSnapConfig.defaultPlan
         selectedModel = NovelSnapConfig.defaultModel
+        selectedWidth = NovelSnapConfig.sanitizeDimension(
+            args.getInt(ARG_INIT_WIDTH, NovelSnapConfig.defaultWidth),
+            NovelSnapConfig.defaultWidth
+        )
+        selectedHeight = NovelSnapConfig.sanitizeDimension(
+            args.getInt(ARG_INIT_HEIGHT, NovelSnapConfig.defaultHeight),
+            NovelSnapConfig.defaultHeight
+        )
+        val autoDesc = NovelSnapConfig.buildCharacterDescriptionPayload(allMatches)
 
+        val d6 = NovelSnapTheme.dp(ctx, 6)
         val d8 = NovelSnapTheme.dp(ctx, 8)
         val d12 = NovelSnapTheme.dp(ctx, 12)
         val d16 = NovelSnapTheme.dp(ctx, 16)
@@ -144,7 +170,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
                 NovelSnapTheme.dp(ctx, 4)
             ).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = d12
+                bottomMargin = d8
             }
             background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BORDER_SUBTLE, 4)
         }
@@ -157,7 +183,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            ).apply { bottomMargin = d8 }
         }
         val titleView = TextView(ctx).apply {
             text = if (existingRecordId != null) "✦ 换脸 / 调参重绘" else "✦ 阅读 · 绘 — 参数速选"
@@ -170,22 +196,41 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             text = "✕"
             textSize = 16f
             setTextColor(NovelSnapTheme.TEXT_SECONDARY)
-            setPadding(d12, d8, d8, d8)
+            setPadding(d12, d6, d8, d6)
             setOnClickListener { dismiss() }
         }
         headerRow.addView(titleView)
         headerRow.addView(closeBtn)
         root.addView(headerRow)
 
-        // Excerpt preview + matched character badge
+        // Scrollable middle section so small screens never clip controls
+        val scroll = NestedScrollView(ctx).apply {
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            ).apply { bottomMargin = d12 }
+        }
+        val body = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(body)
+        root.addView(scroll)
+
+        // Excerpt preview + matched characters badge
+        val matchedSummary = allMatches.joinToString("、") { hit ->
+            if (hit.matchedTerm == hit.binding.name) hit.binding.name
+            else "${hit.binding.name}(${hit.matchedTerm})"
+        }
         val excerptView = TextView(ctx).apply {
-            text = if (matchedBinding != null) {
-                "已自动匹配角色【${matchedBinding.name}】· ${excerpt.replace('\n', ' ')}"
+            text = if (matchedSummary.isNotEmpty()) {
+                "已匹配人设【$matchedSummary】· ${excerpt.replace('\n', ' ')}"
             } else {
                 excerpt.replace('\n', ' ')
             }
             textSize = 12f
-            setTextColor(NovelSnapTheme.TEXT_SECONDARY)
+            setTextColor(if (matchedSummary.isNotEmpty()) NovelSnapTheme.ROSE_GOLD else NovelSnapTheme.TEXT_SECONDARY)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             setPadding(d12, d8, d12, d8)
@@ -193,12 +238,27 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = d8
-                bottomMargin = d12
-            }
+            ).apply { bottomMargin = d8 }
         }
-        root.addView(excerptView)
+        body.addView(excerptView)
+
+        // Character description override (forwarded to LLM alongside excerpt)
+        val descInput = EditText(ctx).apply {
+            setText(autoDesc)
+            hint = "附带人物外貌/发型/服装描述（选填，将与正文一起发给 LLM）"
+            setHintTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_MUTED))
+            setTextColor(ColorStateList.valueOf(NovelSnapTheme.TEXT_PRIMARY))
+            textSize = 12f
+            minLines = 1
+            maxLines = 3
+            setPadding(d12, d8, d12, d8)
+            background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_CARD, 10, NovelSnapTheme.BORDER_SUBTLE)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = d8 }
+        }
+        body.addView(descInput)
 
         // Base Model quick selector row
         var availableModels = NovelSnapClient.getCachedModels()
@@ -233,10 +293,94 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
                     .show()
             }
         }
-        root.addView(modelRow)
+        body.addView(modelRow)
         lifecycleScope.launch {
             NovelSnapClient.fetchModels().onSuccess { list ->
                 if (list.isNotEmpty()) availableModels = list
+            }
+        }
+
+        // Resolution selector row (preset chips + custom WxH dialog)
+        val resLabelRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = d6 }
+        }
+        val resValueTv = TextView(ctx).apply {
+            text = "生图分辨率：${selectedWidth}×${selectedHeight}"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(NovelSnapTheme.ROSE_GOLD_BRIGHT)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val customResBtn = TextView(ctx).apply {
+            text = "✎ 自定义宽×高"
+            textSize = 11.5f
+            setTextColor(NovelSnapTheme.TEXT_PRIMARY)
+            setPadding(d8, NovelSnapTheme.dp(ctx, 4), d8, NovelSnapTheme.dp(ctx, 4))
+            background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_CHIP, 8, NovelSnapTheme.BORDER_SUBTLE)
+        }
+        resLabelRow.addView(resValueTv)
+        resLabelRow.addView(customResBtn)
+        body.addView(resLabelRow)
+
+        val resButtons = mutableListOf<Triple<Int, Int, TextView>>()
+        fun refreshResUi() {
+            resValueTv.text = "生图分辨率：${selectedWidth}×${selectedHeight}"
+            resButtons.forEach { (w, h, tv) ->
+                val active = w == selectedWidth && h == selectedHeight
+                tv.background = NovelSnapTheme.roundedBg(
+                    ctx,
+                    fillColor = if (active) NovelSnapTheme.ROSE_GOLD_SOFT else NovelSnapTheme.BG_CARD,
+                    radiusDp = 8,
+                    strokeColor = if (active) NovelSnapTheme.ROSE_GOLD else NovelSnapTheme.BORDER_SUBTLE,
+                )
+                tv.setTextColor(if (active) NovelSnapTheme.ROSE_GOLD_BRIGHT else NovelSnapTheme.TEXT_SECONDARY)
+            }
+        }
+
+        val quickPresets = listOf(
+            Triple(1024, 1024, "1024×1024"),
+            Triple(768, 1024, "768×1024"),
+            Triple(832, 1216, "832×1216"),
+            Triple(1024, 768, "1024×768"),
+        )
+        val resRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = d8 }
+        }
+        quickPresets.forEachIndexed { idx, (w, h, label) ->
+            val btn = TextView(ctx).apply {
+                text = label
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setPadding(NovelSnapTheme.dp(ctx, 4), NovelSnapTheme.dp(ctx, 7), NovelSnapTheme.dp(ctx, 4), NovelSnapTheme.dp(ctx, 7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) leftMargin = d6
+                }
+                setOnClickListener {
+                    selectedWidth = w
+                    selectedHeight = h
+                    refreshResUi()
+                }
+            }
+            resButtons.add(Triple(w, h, btn))
+            resRow.addView(btn)
+        }
+        body.addView(resRow)
+        refreshResUi()
+
+        customResBtn.setOnClickListener {
+            showCustomResolutionDialog(ctx) { w, h ->
+                selectedWidth = w
+                selectedHeight = h
+                refreshResUi()
             }
         }
 
@@ -263,7 +407,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
         }
         listOf(
             NovelSnapConfig.PLAN_DETAIL to "✦ 细节双采 (~14s)",
-            NovelSnapConfig.PLAN_FAST to "⚡ 极速 VSR (~7s)",
+            NovelSnapConfig.PLAN_FAST to "⚡ 极速版 (~7s)",
         ).forEachIndexed { idx, (planId, label) ->
             val btn = TextView(ctx).apply {
                 text = label
@@ -283,48 +427,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             planRow.addView(btn)
         }
         refreshPlanButtons()
-        root.addView(planRow)
-
-        // 4 Krea 2 Template pills
-        val tplRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = d12 }
-        }
-        val tplButtons = mutableListOf<Pair<String, TextView>>()
-        fun refreshTplButtons() {
-            tplButtons.forEach { (id, tv) ->
-                val active = id == selectedTemplate
-                tv.background = NovelSnapTheme.roundedBg(
-                    ctx,
-                    fillColor = if (active) NovelSnapTheme.ROSE_GOLD_SOFT else NovelSnapTheme.BG_CARD,
-                    radiusDp = 10,
-                    strokeColor = if (active) NovelSnapTheme.ROSE_GOLD else NovelSnapTheme.BORDER_SUBTLE,
-                )
-                tv.setTextColor(if (active) NovelSnapTheme.ROSE_GOLD_BRIGHT else NovelSnapTheme.TEXT_SECONDARY)
-            }
-        }
-        NovelSnapConfig.DEFAULT_TEMPLATES.forEachIndexed { idx, tpl ->
-            val btn = TextView(ctx).apply {
-                text = tpl.label
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setPadding(NovelSnapTheme.dp(ctx, 4), d8, NovelSnapTheme.dp(ctx, 4), d8)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx > 0) leftMargin = NovelSnapTheme.dp(ctx, 6)
-                }
-                setOnClickListener {
-                    selectedTemplate = tpl.id
-                    refreshTplButtons()
-                }
-            }
-            tplButtons.add(tpl.id to btn)
-            tplRow.addView(btn)
-        }
-        refreshTplButtons()
-        root.addView(tplRow)
+        body.addView(planRow)
 
         // Weight slider + quick chips
         val weightHeader = LinearLayout(ctx).apply {
@@ -349,7 +452,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
         }
         weightHeader.addView(weightLabel)
         weightHeader.addView(weightValueText)
-        root.addView(weightHeader)
+        body.addView(weightHeader)
 
         val seekBar = SeekBar(ctx).apply {
             max = 150
@@ -359,7 +462,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
                 topMargin = NovelSnapTheme.dp(ctx, 4)
-                bottomMargin = NovelSnapTheme.dp(ctx, 6)
+                bottomMargin = d6
             }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -371,7 +474,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         }
-        root.addView(seekBar)
+        body.addView(seekBar)
 
         val chipRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -394,7 +497,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
                     NovelSnapTheme.BORDER_SUBTLE
                 )
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx > 0) leftMargin = NovelSnapTheme.dp(ctx, 6)
+                    if (idx > 0) leftMargin = d6
                 }
                 setOnClickListener {
                     selectedWeight = w
@@ -404,7 +507,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             }
             chipRow.addView(chip)
         }
-        root.addView(chipRow)
+        body.addView(chipRow)
 
         // Face gallery header + RecyclerView (3 columns)
         val faceStatusView = TextView(ctx).apply {
@@ -414,9 +517,9 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = NovelSnapTheme.dp(ctx, 6) }
+            ).apply { bottomMargin = d6 }
         }
-        root.addView(faceStatusView)
+        body.addView(faceStatusView)
 
         val faceAdapter = NovelSnapFaceGridAdapter(
             scope = lifecycleScope,
@@ -430,15 +533,15 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
         val recyclerView = RecyclerView(ctx).apply {
             layoutManager = GridLayoutManager(ctx, 3)
             adapter = faceAdapter
+            isNestedScrollingEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            ).apply { bottomMargin = d12 }
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
-        root.addView(recyclerView)
+        body.addView(recyclerView)
 
-        // Load 27 faces from LAN gateway
         lifecycleScope.launch {
             NovelSnapClient.fetchFaces().onSuccess { faces ->
                 faceAdapter.submitFaces(faces)
@@ -452,7 +555,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             }
         }
 
-        // Submit CTA
+        // Sticky Submit CTA
         val submitBtn = TextView(ctx).apply {
             text = "✦ 开始后台绘制（不打断阅读）"
             textSize = 14.5f
@@ -473,9 +576,11 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
                     selectedExcerpt = excerpt,
                     faceLoraOverride = selectedFace,
                     faceWeightOverride = selectedWeight,
-                    templateOverride = selectedTemplate,
                     planOverride = selectedPlan,
                     modelOverride = selectedModel,
+                    widthOverride = selectedWidth,
+                    heightOverride = selectedHeight,
+                    characterDescOverride = descInput.text.toString().trim(),
                     existingRecordId = existingRecordId,
                 )
                 dismiss()
@@ -484,5 +589,73 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
         root.addView(submitBtn)
 
         return root
+    }
+
+    private fun showCustomResolutionDialog(ctx: android.content.Context, onApply: (Int, Int) -> Unit) {
+        val d8 = NovelSnapTheme.dp(ctx, 8)
+        val d12 = NovelSnapTheme.dp(ctx, 12)
+        val d16 = NovelSnapTheme.dp(ctx, 16)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(d16, d12, d16, d8)
+        }
+        val tip = TextView(ctx).apply {
+            text = "范围 ${NovelSnapConfig.MIN_DIMENSION}~${NovelSnapConfig.MAX_DIMENSION}，自动按 16 的倍数对齐"
+            textSize = 12f
+            setTextColor(NovelSnapTheme.TEXT_MUTED)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = d12 }
+        }
+        box.addView(tip)
+
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val wInput = EditText(ctx).apply {
+            setText(selectedWidth.toString())
+            hint = "宽"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val xTv = TextView(ctx).apply {
+            text = " × "
+            textSize = 16f
+            setPadding(d8, 0, d8, 0)
+        }
+        val hInput = EditText(ctx).apply {
+            setText(selectedHeight.toString())
+            hint = "高"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(wInput)
+        row.addView(xTv)
+        row.addView(hInput)
+        box.addView(row)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("自定义生图分辨率")
+            .setView(box)
+            .setPositiveButton("确定") { _, _ ->
+                val rawW = wInput.text.toString().trim().toIntOrNull()
+                val rawH = hInput.text.toString().trim().toIntOrNull()
+                if (rawW == null || rawH == null) {
+                    ctx.toastOnUi("请输入有效的宽高数字")
+                    return@setPositiveButton
+                }
+                val w = NovelSnapConfig.sanitizeDimension(rawW, selectedWidth)
+                val h = NovelSnapConfig.sanitizeDimension(rawH, selectedHeight)
+                onApply(w, h)
+                ctx.toastOnUi("已设为 ${w}×${h}")
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 }
