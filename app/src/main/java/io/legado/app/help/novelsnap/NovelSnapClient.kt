@@ -41,12 +41,25 @@ data class FacesResponse(
     val faces: List<FaceLoraItem> = emptyList(),
 )
 
+data class BaseModelItem(
+    val id: String = "",
+    val label: String = "",
+    val quant: String = "",
+    @SerializedName("is_default") val isDefault: Boolean = false,
+)
+
+data class ModelsResponse(
+    val models: List<BaseModelItem> = emptyList(),
+    @SerializedName("default_model") val defaultModel: String = "",
+)
+
 data class GenerateRequest(
     val text: String,
     val plan: String,
     val template: String,
     val faceLora: String,
     val faceWeight: Float,
+    val unetModel: String = "",
     val useLlm: Boolean = true,
     val seed: Long? = null,
 )
@@ -80,11 +93,15 @@ object NovelSnapClient {
     @Volatile
     private var cachedFaces: List<FaceLoraItem> = emptyList()
 
+    @Volatile
+    private var cachedModels: List<BaseModelItem> = emptyList()
+
     fun getCachedFaces(): List<FaceLoraItem> = cachedFaces
 
+    fun getCachedModels(): List<BaseModelItem> = cachedModels
+
     private fun normalizeBaseUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        if (trimmed.isEmpty()) return "http://192.168.1.100:8765"
+        val trimmed = NovelSnapConfig.sanitizeUrl(raw)
         return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             trimmed
         } else {
@@ -127,6 +144,31 @@ object NovelSnapClient {
                 val list = parsed?.faces ?: emptyList()
                 if (list.isNotEmpty()) {
                     cachedFaces = list
+                }
+                list
+            }
+        }
+    }
+
+    suspend fun fetchModels(
+        baseUrl: String = NovelSnapConfig.serverUrl,
+        forceRefresh: Boolean = false,
+    ): Result<List<BaseModelItem>> = withContext(Dispatchers.IO) {
+        if (!forceRefresh && cachedModels.isNotEmpty()) {
+            return@withContext Result.success(cachedModels)
+        }
+        runCatching {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/models"
+            val req = Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    error("HTTP ${resp.code}: ${bodyStr.take(120)}")
+                }
+                val parsed = gson.fromJson(bodyStr, ModelsResponse::class.java)
+                val list = parsed?.models ?: emptyList()
+                if (list.isNotEmpty()) {
+                    cachedModels = list
                 }
                 list
             }
@@ -176,6 +218,9 @@ object NovelSnapClient {
                 put("face_lora", request.faceLora)
                 put("face_weight", request.faceWeight.toDouble())
                 put("use_llm", request.useLlm)
+                if (request.unetModel.isNotBlank()) {
+                    put("unet_model", request.unetModel)
+                }
                 if (request.seed != null) {
                     put("seed", request.seed)
                 }

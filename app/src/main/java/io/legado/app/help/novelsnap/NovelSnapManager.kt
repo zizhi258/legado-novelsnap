@@ -24,6 +24,7 @@ data class NovelSnapTask(
     val faceWeight: Float,
     val template: String,
     val plan: String,
+    val unetModel: String = "",
     val matchedCharacter: String = "",
     val existingRecordId: String? = null,
 )
@@ -63,6 +64,7 @@ object NovelSnapManager {
         faceWeightOverride: Float? = null,
         templateOverride: String? = null,
         planOverride: String? = null,
+        modelOverride: String? = null,
         existingRecordId: String? = null,
     ) {
         val excerpt = selectedExcerpt.trim()
@@ -85,6 +87,7 @@ object NovelSnapManager {
             ?: NovelSnapConfig.defaultFaceWeight
         val template = templateOverride ?: NovelSnapConfig.defaultTemplate
         val plan = planOverride ?: NovelSnapConfig.defaultPlan
+        val unetModel = modelOverride ?: NovelSnapConfig.defaultModel
 
         val task = NovelSnapTask(
             bookUrl = bookUrl,
@@ -95,6 +98,7 @@ object NovelSnapManager {
             faceWeight = faceWeight,
             template = template,
             plan = plan,
+            unetModel = unetModel,
             matchedCharacter = matchedBinding?.name.orEmpty(),
             existingRecordId = existingRecordId,
         )
@@ -120,6 +124,7 @@ object NovelSnapManager {
                     template = task.template,
                     faceLora = task.faceLora,
                     faceWeight = task.faceWeight,
+                    unetModel = task.unetModel,
                     useLlm = NovelSnapConfig.useLlm,
                 )
             )

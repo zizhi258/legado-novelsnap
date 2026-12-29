@@ -35,6 +35,7 @@ object NovelSnapConfig {
 
     private const val PREFS_NAME = "novelsnap_prefs"
     private const val KEY_SERVER_URL = "server_url"
+    private const val KEY_DEFAULT_MODEL = "default_model"
     private const val KEY_DEFAULT_PLAN = "default_plan"
     private const val KEY_DEFAULT_TEMPLATE = "default_template"
     private const val KEY_DEFAULT_FACE = "default_face_lora"
@@ -48,11 +49,25 @@ object NovelSnapConfig {
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    fun sanitizeUrl(raw: String?): String {
+        val cleaned = (raw ?: "")
+            .trim()
+            .replace(Regex("^[^a-zA-Z0-9]+"), "")
+            .trim()
+            .trimEnd('/')
+        return cleaned.ifEmpty { "http://192.168.1.100:8765" }
+    }
+
     var serverUrl: String
-        get() = prefs.getString(KEY_SERVER_URL, "http://192.168.1.100:8765")
-            ?.trim()?.trimEnd('/') ?: "http://192.168.1.100:8765"
+        get() = sanitizeUrl(prefs.getString(KEY_SERVER_URL, "http://192.168.1.100:8765"))
         set(value) {
-            prefs.edit().putString(KEY_SERVER_URL, value.trim().trimEnd('/')).apply()
+            prefs.edit().putString(KEY_SERVER_URL, sanitizeUrl(value)).apply()
+        }
+
+    var defaultModel: String
+        get() = prefs.getString(KEY_DEFAULT_MODEL, "")?.trim() ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_DEFAULT_MODEL, value.trim()).apply()
         }
 
     var defaultPlan: String
@@ -172,5 +187,18 @@ object NovelSnapConfig {
 
     fun formatPlanLabel(plan: String): String {
         return if (plan == PLAN_FAST) "极速版" else "细节版"
+    }
+
+    fun formatModelLabel(modelId: String): String {
+        val trimmed = modelId.trim()
+        if (trimmed.isEmpty() || trimmed.equals("default", ignoreCase = true)) {
+            return "工作流默认底模"
+        }
+        val base = trimmed.replace('\\', '/').substringAfterLast('/')
+        var stem = base.substringBeforeLast('.')
+        for (suffix in listOf("_int8_convrot", "-int8_convrot", "_int8", "_nvfp4", "-nvfp4")) {
+            stem = stem.replace(suffix, "")
+        }
+        return stem.ifBlank { base }
     }
 }

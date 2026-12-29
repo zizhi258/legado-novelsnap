@@ -1,5 +1,6 @@
 package io.legado.app.ui.novelsnap
 
+import android.app.AlertDialog
 import android.app.Dialog
 import android.graphics.Color
 import android.graphics.Typeface
@@ -72,6 +73,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
     private var selectedWeight: Float = NovelSnapConfig.defaultFaceWeight
     private var selectedTemplate: String = NovelSnapConfig.defaultTemplate
     private var selectedPlan: String = NovelSnapConfig.defaultPlan
+    private var selectedModel: String = NovelSnapConfig.defaultModel
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         return Dialog(requireContext()).apply {
@@ -117,6 +119,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
         }.coerceIn(0f, 1.5f)
         selectedTemplate = args.getString(ARG_INIT_TEMPLATE) ?: NovelSnapConfig.defaultTemplate
         selectedPlan = args.getString(ARG_INIT_PLAN) ?: NovelSnapConfig.defaultPlan
+        selectedModel = NovelSnapConfig.defaultModel
 
         val d8 = NovelSnapTheme.dp(ctx, 8)
         val d12 = NovelSnapTheme.dp(ctx, 12)
@@ -196,6 +199,46 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
             }
         }
         root.addView(excerptView)
+
+        // Base Model quick selector row
+        var availableModels = NovelSnapClient.getCachedModels()
+        val modelRow = TextView(ctx).apply {
+            text = "底模：${NovelSnapConfig.formatModelLabel(selectedModel)}  ▾"
+            textSize = 12f
+            setTextColor(NovelSnapTheme.ROSE_GOLD_BRIGHT)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(d12, d8, d12, d8)
+            background = NovelSnapTheme.roundedBg(ctx, NovelSnapTheme.BG_CARD, 10, NovelSnapTheme.BORDER_SUBTLE)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = d8 }
+            setOnClickListener {
+                val labels = mutableListOf("工作流默认底模（自动）")
+                val ids = mutableListOf("")
+                availableModels.forEach { m ->
+                    labels.add("${m.label} [${m.quant}]")
+                    ids.add(m.id)
+                }
+                val checkedIdx = ids.indexOf(selectedModel).coerceAtLeast(0)
+                AlertDialog.Builder(ctx)
+                    .setTitle("选择 Krea 2 底模")
+                    .setSingleChoiceItems(labels.toTypedArray(), checkedIdx) { dlg, which ->
+                        selectedModel = ids[which]
+                        text = "底模：${NovelSnapConfig.formatModelLabel(selectedModel)}  ▾"
+                        dlg.dismiss()
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        }
+        root.addView(modelRow)
+        lifecycleScope.launch {
+            NovelSnapClient.fetchModels().onSuccess { list ->
+                if (list.isNotEmpty()) availableModels = list
+            }
+        }
 
         // Plan row (Fast vs Detail)
         val planRow = LinearLayout(ctx).apply {
@@ -432,6 +475,7 @@ class NovelSnapQuickSheetDialog : DialogFragment() {
                     faceWeightOverride = selectedWeight,
                     templateOverride = selectedTemplate,
                     planOverride = selectedPlan,
+                    modelOverride = selectedModel,
                     existingRecordId = existingRecordId,
                 )
                 dismiss()
