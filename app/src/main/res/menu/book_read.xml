@@ -45,6 +45,11 @@
     </group>
 
     <item
+        android:id="@+id/menu_novelsnap_settings"
+        android:title="@string/novelsnap_settings"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_add_bookmark"
         android:title="@string/bookmark_add"
         app:showAsAction="never" />

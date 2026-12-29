@@ -44,6 +44,7 @@ data class TextSelectMenuConfig(
     }
 
     companion object {
+        const val KEY_NOVELSNAP = "novelsnap"
         const val KEY_REPLACE = "replace"
         const val KEY_COPY = "copy"
         const val KEY_BOOKMARK = "bookmark"
@@ -58,6 +59,7 @@ data class TextSelectMenuConfig(
         const val KEY_PROCESS_TEXT = "processText"
 
         val ALL_KEYS = listOf(
+            KEY_NOVELSNAP,
             KEY_REPLACE,
             KEY_COPY,
             KEY_BOOKMARK,
@@ -72,8 +74,8 @@ data class TextSelectMenuConfig(
             KEY_PROCESS_TEXT
         )
 
-        val DEFAULT_BAR = listOf(KEY_REPLACE, KEY_COPY, KEY_BOOKMARK, KEY_HIGHLIGHT, KEY_ALOUD, KEY_ALOUD_FROM_HERE)
-        val DEFAULT_MORE = listOf(KEY_DICT, KEY_EXTERNAL_DICT, KEY_SEARCH, KEY_BROWSER, KEY_SHARE, KEY_PROCESS_TEXT)
+        val DEFAULT_BAR = listOf(KEY_NOVELSNAP, KEY_COPY, KEY_REPLACE, KEY_BOOKMARK, KEY_HIGHLIGHT, KEY_ALOUD)
+        val DEFAULT_MORE = listOf(KEY_ALOUD_FROM_HERE, KEY_DICT, KEY_EXTERNAL_DICT, KEY_SEARCH, KEY_BROWSER, KEY_SHARE, KEY_PROCESS_TEXT)
 
         private val gson = Gson()
 

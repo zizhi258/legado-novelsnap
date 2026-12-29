@@ -11,6 +11,7 @@ import io.legado.app.data.entities.ReplaceRule
 import io.legado.app.exception.RegexTimeoutException
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.novelsnap.NovelSnapStore
 import io.legado.app.utils.ChineseUtils
 import io.legado.app.utils.escapeRegex
 import io.legado.app.utils.replace
@@ -256,7 +257,8 @@ class ContentProcessor private constructor(
             mContent = mContent.replace('\u00A0', ' ')
         }
         val paragraphs = processBookParagraphs(mContent, includeTitle, titleLineCount)
-        return BookContent(sameTitleRemoved, paragraphs.textList, effectiveReplaceRules,
+        val finalParagraphs = NovelSnapStore.injectInlineImages(book, chapter, paragraphs.textList)
+        return BookContent(sameTitleRemoved, finalParagraphs, effectiveReplaceRules,
             paragraphs.titleLength, displayTitle)
     }
 

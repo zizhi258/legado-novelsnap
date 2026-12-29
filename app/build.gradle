@@ -67,7 +67,7 @@ android {
         }
     }
     defaultConfig {
-        applicationId = "com.legado.app"
+        applicationId = "com.legado.app.novelsnap"
         minSdk = 23
         targetSdk = 36
         versionCode = versionCodeValue
@@ -116,6 +116,8 @@ android {
         release {
             if (project.hasProperty("RELEASE_STORE_FILE")) {
                 signingConfig = signingConfigs.myConfig
+            } else {
+                signingConfig = signingConfigs.getByName("debug")
             }
             applicationIdSuffix = '.release'
             if (getApplicationIdSuffix() == '.releaseA') {

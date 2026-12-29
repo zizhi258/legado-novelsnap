@@ -15,6 +15,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.getFolderName
 import io.legado.app.data.entities.isEpub
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.novelsnap.NovelSnapStore
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.localBook.EpubFile
 import io.legado.app.model.localBook.LocalBook
@@ -509,6 +510,7 @@ object BookHelp {
         src: String,
         chapter: BookChapter? = null
     ) {
+        if (NovelSnapStore.isNovelSnapSrc(src)) return
         val imagePath = getImage(book, src).absolutePath
         val version = synchronized(this) {
             if (isImageExist(book, src)) return
@@ -546,6 +548,9 @@ object BookHelp {
     }
 
     fun getImage(book: Book, src: String): File {
+        if (NovelSnapStore.isNovelSnapSrc(src)) {
+            return NovelSnapStore.resolveImageFile(src)
+        }
         return downloadDir.getFile(
             cacheFolderName,
             book.getFolderName(),

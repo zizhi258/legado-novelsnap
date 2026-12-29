@@ -189,3 +189,6 @@ cn.hutool.core.util.**{*;}
     public <init>(android.content.Context, android.util.AttributeSet);
     public <init>(android.content.Context, android.util.AttributeSet, int);
 }
+
+# NovelSnap (阅读 · 绘) Gson models
+-keep class io.legado.app.help.novelsnap.** { *; }

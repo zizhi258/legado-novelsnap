@@ -9,6 +9,7 @@ import io.legado.app.utils.getPrefString
 import io.legado.app.utils.putPrefString
 
 enum class TextSelectMenuItem(val key: String, val menuId: Int?, val titleRes: Int) {
+    NovelSnap(TextSelectMenuConfig.KEY_NOVELSNAP, R.id.menu_novelsnap, R.string.novelsnap_illustrate),
     Replace(TextSelectMenuConfig.KEY_REPLACE, R.id.menu_replace, R.string.replace),
     Copy(TextSelectMenuConfig.KEY_COPY, R.id.menu_copy, android.R.string.copy),
     Bookmark(TextSelectMenuConfig.KEY_BOOKMARK, R.id.menu_bookmark, R.string.bookmark),

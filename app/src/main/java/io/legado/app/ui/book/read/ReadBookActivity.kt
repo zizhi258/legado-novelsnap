@@ -75,6 +75,11 @@ import io.legado.app.ui.book.source.filter.SourceSimilarityFilterActivity
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ReadTipConfig
+import io.legado.app.help.novelsnap.NovelSnapManager
+import io.legado.app.help.novelsnap.NovelSnapStore
+import io.legado.app.ui.novelsnap.NovelSnapLightboxDialog
+import io.legado.app.ui.novelsnap.NovelSnapQuickSheetDialog
+import io.legado.app.ui.novelsnap.NovelSnapSettingsActivity
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.source.getSourceType
 import io.legado.app.help.storage.Backup
@@ -1349,6 +1354,11 @@ class ReadBookActivity : BaseReadBookActivity(),
             R.id.menu_refresh -> refreshDurChapter()
 
             R.id.menu_download -> showDownloadDialog()
+            R.id.menu_novelsnap_settings -> NovelSnapSettingsActivity.start(
+                this,
+                ReadBook.book?.bookUrl,
+                ReadBook.book?.name,
+            )
             R.id.menu_add_bookmark -> addBookmark()
             R.id.menu_highlight_rule -> startActivity<HighlightRuleActivity>()
             R.id.menu_simulated_reading -> showSimulatedReading()
@@ -1841,6 +1851,21 @@ class ReadBookActivity : BaseReadBookActivity(),
      */
     override fun onMenuItemSelected(itemId: Int): Boolean {
         when (itemId) {
+            R.id.menu_novelsnap -> {
+                val book = ReadBook.book ?: return true
+                val excerpt = selectedText.trim()
+                val chapterIndex = binding.readView.curPage.createBookmark()?.chapterIndex
+                    ?: ReadBook.durChapterIndex
+                val anchor = NovelSnapStore.normalizeAnchor(excerpt)
+                NovelSnapManager.enqueue(
+                    bookUrl = book.bookUrl,
+                    chapterIndex = chapterIndex,
+                    paragraphAnchor = anchor,
+                    selectedExcerpt = excerpt,
+                )
+                return true
+            }
+
             R.id.menu_aloud_from_here -> lifecycleScope.launch {
                 binding.readView.aloudStartSelect()
             }
@@ -1944,6 +1969,27 @@ class ReadBookActivity : BaseReadBookActivity(),
                 }
                 return true
             }
+        }
+        return false
+    }
+
+    override fun onMenuItemLongClick(itemId: Int): Boolean {
+        if (itemId == R.id.menu_novelsnap) {
+            val book = ReadBook.book ?: return true
+            val excerpt = selectedText.trim()
+            if (excerpt.isEmpty()) return true
+            val chapterIndex = binding.readView.curPage.createBookmark()?.chapterIndex
+                ?: ReadBook.durChapterIndex
+            val anchor = NovelSnapStore.normalizeAnchor(excerpt)
+            showDialogFragment(
+                NovelSnapQuickSheetDialog.newInstance(
+                    bookUrl = book.bookUrl,
+                    chapterIndex = chapterIndex,
+                    paragraphAnchor = anchor,
+                    selectedExcerpt = excerpt,
+                )
+            )
+            return true
         }
         return false
     }
@@ -3235,6 +3281,10 @@ class ReadBookActivity : BaseReadBookActivity(),
      */
     @SuppressLint("RtlHardcoded")
     override fun onImageLongPress(x: Float, y: Float, src: String) {
+        if (NovelSnapStore.isNovelSnapSrc(src)) {
+            showDialogFragment(NovelSnapLightboxDialog.newInstance(src))
+            return
+        }
         popupAction.setItems(
             listOf(
                 SelectItem(getString(R.string.show), "show"),

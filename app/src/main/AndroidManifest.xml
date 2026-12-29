@@ -232,6 +232,12 @@
         <activity
             android:name=".ui.config.ConfigActivity"
             android:launchMode="standard" />
+        <!-- 阅读 · 绘 AI 插图设置界面 -->
+        <activity
+            android:name=".ui.novelsnap.NovelSnapSettingsActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/AppTheme.Dark" />
         <!-- 底栏图集 -->
         <activity
             android:name=".ui.config.BottomBarSkinActivity"

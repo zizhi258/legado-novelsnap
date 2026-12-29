@@ -35,6 +35,7 @@ data class ReaderMenuConfig(
         private val gson = Gson()
 
         val ALL_KEYS = listOf(
+            "novelSnap",
             "bookmark",
             "highlightRule",
             "editContent",

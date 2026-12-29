@@ -5,6 +5,13 @@
     app:allowDividerBelow="false">
 
     <io.legado.app.lib.prefs.Preference
+        android:icon="@drawable/ic_cfg_theme"
+        android:key="novelSnapSetting"
+        android:summary="@string/novelsnap_settings_desc"
+        android:title="@string/novelsnap_settings"
+        app:iconSpaceReserved="false" />
+
+    <io.legado.app.lib.prefs.Preference
         android:icon="@drawable/ic_cfg_source"
         android:key="bookSourceManage"
         android:summary="@string/book_source_manage_desc"

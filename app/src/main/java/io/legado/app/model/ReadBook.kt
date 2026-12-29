@@ -1458,6 +1458,23 @@ object ReadBook : CoroutineScope by MainScope() {
         }
     }
 
+    /**
+     * Refresh chapter layout in-place after a NovelSnap illustration finishes generating,
+     * switches version, or is deleted — preserving the user's current reading position.
+     */
+    fun refreshChapterForNovelSnap(bookUrl: String, chapterIndex: Int) {
+        val currentBook = book ?: return
+        if (currentBook.bookUrl != bookUrl) return
+        when (chapterIndex) {
+            durChapterIndex -> {
+                loadContent(durChapterIndex, upContent = true, resetPageOffset = false)
+            }
+            durChapterIndex + 1, durChapterIndex - 1 -> {
+                loadContent(chapterIndex, upContent = false, resetPageOffset = false)
+            }
+        }
+    }
+
     suspend fun buildReplacePreview(sourcePosition: Int): ReplacePreview? {
         val currentBook = book ?: return null
         val sourceChapter = curTextChapter?.takeIf {

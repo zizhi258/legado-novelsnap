@@ -1,0 +1,65 @@
+name: Build 阅读 · 绘 (NovelSnap) APK
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare Assets
+        run: |
+          mkdir -p app/src/main/assets
+          echo "" > app/src/main/assets/18PlusList.txt
+
+      - name: Build Release APK (ARM64 + ARMv7, Co-installable)
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleAppRelease -ParmOnly=true -PcleanTelemetry=true --build-cache --parallel --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          APK_PATH=$(find app/build/outputs/apk/app/release -name "*.apk" | head -n 1)
+          echo "Found APK: $APK_PATH"
+          cp "$APK_PATH" "dist/YueduHui-NovelSnap-arm.apk"
+          ls -lh dist/
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YueduHui-NovelSnap-arm
+          path: dist/YueduHui-NovelSnap-arm.apk
+
+      - name: Publish to latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: 阅读 · 绘 (Legado NovelSnap Latest)
+          make_latest: true
+          body: |
+            ### 阅读 · 绘（Legado 深度集成 Krea 2 局域网实时配图）
+            - **共存包名**：`com.legado.app.novelsnap.release`（可与原版阅读共存安装，互不冲突）
+            - **划词即画（无弹窗阻塞）**：划词选中小说片段后，**短按「✦ 配图」**立即后台异步生成（自动匹配本书角色绑定的人脸 LoRA），不打断阅读；**长按「✦ 配图」**呼出 27 人脸 LoRA / 权重 / 4 套 Krea 2 模板 / 极速与细节双方案速选卡片
+            - **正文内嵌持久化**：生成完成后自动无感嵌入对应段落下方，离线持久化，切章重启不丢失
+            - **内嵌图灯箱**：点击正文中的 AI 配图可放大查看、切换历史版本、一键再画一张 / 换脸调权重重绘、保存到相册或删除
+            - **AI 插图设置与角色绑定**：在「我的 → ✦ AI 插图设置（阅读 · 绘）」或阅读器右上角菜单配置局域网网关地址（搭配 [NovelSnap](https://github.com/zizhi258/NovelSnap) 服务端）、浏览 27 人脸预览图库、按书绑定角色人脸 LoRA
+          files: dist/YueduHui-NovelSnap-arm.apk

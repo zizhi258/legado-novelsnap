@@ -11,8 +11,11 @@
     <string name="paragraph_image">Image %1$d</string>
     <string name="paragraph_read_menu">Reading menu</string>
     <!--App-->
-    <string name="app_name">Legado</string>
-    <string name="app_name_a">Legado·A</string>
+    <string name="app_name">Legado · Snap</string>
+    <string name="app_name_a">Legado · Snap</string>
+    <string name="novelsnap_illustrate">✦ Illustrate</string>
+    <string name="novelsnap_settings">✦ AI Illustration (NovelSnap)</string>
+    <string name="novelsnap_settings_desc">LAN Krea 2 gateway, 27-face LoRA gallery &amp; character bindings</string>
     <string name="app_name_s" translatable="false">LegadoPlus</string>
     <string name="receiving_shared_label">Legado·search</string>
     <string name="receiving_shared_import_label">Legado·import</string>

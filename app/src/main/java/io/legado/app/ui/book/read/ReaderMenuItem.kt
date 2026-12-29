@@ -15,6 +15,7 @@ enum class ReaderMenuItem(
     private val menuIds: IntArray,
     val titleRes: Int
 ) {
+    NovelSnap("novelSnap", intArrayOf(R.id.menu_novelsnap_settings), R.string.novelsnap_settings),
     Bookmark("bookmark", intArrayOf(R.id.menu_add_bookmark), R.string.bookmark_add),
     HighlightRule("highlightRule", intArrayOf(R.id.menu_highlight_rule), R.string.highlight_rule),
     EditContent("editContent", intArrayOf(R.id.menu_edit_content), R.string.edit_content),

@@ -216,6 +216,11 @@ class TextActionMenu(private val context: Context, private val callBack: CallBac
                 callBack.onMenuActionFinally()
             }
             holder.itemView.setOnLongClickListener {
+                val item = getItem(holder.layoutPosition)
+                if (item != null && callBack.onMenuItemLongClick(item.itemId)) {
+                    callBack.onMenuActionFinally()
+                    return@setOnLongClickListener true
+                }
                 if (AppConfig.contentSelectSpeakMod == 0) {
                     AppConfig.contentSelectSpeakMod = 1
                     context.toastOnUi("切换为从选择的地方开始一直朗读")
@@ -352,6 +357,8 @@ class TextActionMenu(private val context: Context, private val callBack: CallBac
         val selectedText: String
 
         fun onMenuItemSelected(itemId: Int): Boolean
+
+        fun onMenuItemLongClick(itemId: Int): Boolean = false
 
         fun onMenuActionFinally()
 

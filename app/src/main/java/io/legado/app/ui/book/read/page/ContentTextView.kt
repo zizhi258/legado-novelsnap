@@ -16,9 +16,11 @@ import io.legado.app.help.HighlightRuleMatcher
 import io.legado.app.help.HighlightStyle
 import io.legado.app.help.book.isOnLineTxt
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.novelsnap.NovelSnapStore
 import io.legado.app.model.ReadBook
 import io.legado.app.model.isForBook
 import io.legado.app.ui.association.OpenUrlConfirmActivity
+import io.legado.app.ui.novelsnap.NovelSnapLightboxDialog
 import io.legado.app.ui.book.read.page.delegate.PageDelegate
 import io.legado.app.ui.book.read.page.entities.TextLine
 import io.legado.app.ui.book.read.page.entities.TextPage
@@ -395,7 +397,12 @@ class ContentTextView(context: Context, attrs: AttributeSet?) : View(context, at
                     handled = true
                 }
 
-                is ImageColumn -> when (AppConfig.clickImgWay) {
+                is ImageColumn -> if (NovelSnapStore.isNovelSnapSrc(column.src)) {
+                    if (!debounceClick) {
+                        activity?.showDialogFragment(NovelSnapLightboxDialog.newInstance(column.src))
+                    }
+                    handled = true
+                } else when (AppConfig.clickImgWay) {
                     "1" -> { //预览图片
                         activity?.showDialogFragment(PhotoDialog(column.src, isBook = true))
                         handled = true
